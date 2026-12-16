@@ -20,6 +20,14 @@
 
 <br/>
 
+> [!NOTE]
+> **This is the MDS-BD fork of [fwdcloudsec/granted](https://github.com/fwdcloudsec/granted).** It adds:
+>
+> - `aws login` session support (from [javabrett/granted@aws-login](https://github.com/javabrett/granted/tree/aws-login))
+> - `granted_mfa_command`: a profile key whose command prints the MFA code (e.g. `op item get <id> --otp`), used instead of the prompt
+>
+> Install with `brew install --cask MDS-BD/tools/granted`; `brew uninstall granted` first if you have the upstream formula. Fixes meant for everyone are sent upstream.
+
 ## What is Granted?
 
 Granted is a command line interface (CLI) application which simplifies access to cloud roles and allows multiple cloud accounts to be opened in your web browser simultaneously. The goals of Granted are:

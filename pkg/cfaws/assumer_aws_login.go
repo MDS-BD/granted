@@ -206,10 +206,10 @@ func assumeRoleChain(ctx context.Context, c *Profile, rootCreds aws.Credentials,
 			}
 			if p.AWSConfig.MFASerial != "" {
 				aro.SerialNumber = &p.AWSConfig.MFASerial
-				aro.TokenProvider = mfaTokenProviderFor(configOpts)
+				aro.TokenProvider = loginMfaTokenProvider(configOpts, p)
 			} else if c.AWSConfig.MFASerial != "" {
 				aro.SerialNumber = &c.AWSConfig.MFASerial
-				aro.TokenProvider = mfaTokenProviderFor(configOpts)
+				aro.TokenProvider = loginMfaTokenProvider(configOpts, c)
 			}
 			aro.Duration = configOpts.Duration
 		})
@@ -227,7 +227,7 @@ func assumeRoleChain(ctx context.Context, c *Profile, rootCreds aws.Credentials,
 		aro.RoleSessionName = getRoleSessionNameFromProfile(c)
 		if c.AWSConfig.MFASerial != "" {
 			aro.SerialNumber = &c.AWSConfig.MFASerial
-			aro.TokenProvider = mfaTokenProviderFor(configOpts)
+			aro.TokenProvider = loginMfaTokenProvider(configOpts, c)
 		}
 		aro.Duration = configOpts.Duration
 		if c.AWSConfig.ExternalID != "" {
@@ -237,13 +237,15 @@ func assumeRoleChain(ctx context.Context, c *Profile, rootCreds aws.Credentials,
 	return stsp.Retrieve(ctx)
 }
 
-// mfaTokenProviderFor returns a token provider that uses the code passed on the
-// command line when one was given, and prompts otherwise.
-func mfaTokenProviderFor(configOpts ConfigOpts) func() (string, error) {
+// loginMfaTokenProvider returns a token provider that uses the code passed on
+// the command line when one was given, and otherwise defers to
+// MfaTokenProviderFor for the profile holding the mfa_serial (which honours
+// granted_mfa_command before prompting).
+func loginMfaTokenProvider(configOpts ConfigOpts, p *Profile) func() (string, error) {
 	if configOpts.MFATokenCode != "" {
 		return func() (string, error) {
 			return configOpts.MFATokenCode, nil
 		}
 	}
-	return MfaTokenProvider
+	return MfaTokenProviderFor(p)
 }

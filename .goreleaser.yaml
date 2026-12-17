@@ -1,0 +1,111 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# MDS-BD fork release. Runs on macOS: the darwin builds need cgo, because the
+# Keychain backend of 99designs/keyring is behind `//go:build darwin && cgo`.
+version: 2
+
+project_name: granted
+
+before:
+  hooks:
+    - go mod verify
+    - go test -mod=readonly ./...
+
+builds:
+  - id: granted-darwin
+    main: ./cmd/granted
+    binary: granted
+    env:
+      - CGO_ENABLED=1
+      - GOFLAGS=-mod=readonly
+    goos: [darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: &ldflags
+      - -s -w
+      - -X github.com/fwdcloudsec/granted/internal/build.Version={{ .Version }}
+      - -X github.com/fwdcloudsec/granted/internal/build.Commit={{ .FullCommit }}
+      - -X github.com/fwdcloudsec/granted/internal/build.Date={{ .CommitDate }}
+      - -X github.com/fwdcloudsec/granted/internal/build.BuiltBy=mds-bd-goreleaser
+      - -X github.com/fwdcloudsec/granted/internal/build.ConfigFolderName=.granted
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+  - id: granted-linux
+    main: ./cmd/granted
+    binary: granted
+    env:
+      - CGO_ENABLED=0
+      - GOFLAGS=-mod=readonly
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: *ldflags
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+# Signing is required, not optional: the Keychain ties its access rules to the
+# signing Team ID, so an unsigned build loses Touch ID and re-prompts on every
+# upgrade (fwdcloudsec/granted#936).
+notarize:
+  macos:
+    - enabled: true
+      ids: [granted-darwin]
+      sign:
+        certificate: "{{ .Env.MACOS_SIGN_P12 }}"
+        password: '{{ envOrDefault "MACOS_SIGN_PASSWORD" "" }}'
+      notarize:
+        issuer_id: "{{ .Env.MACOS_NOTARY_ISSUER_ID }}"
+        key_id: "{{ .Env.MACOS_NOTARY_KEY_ID }}"
+        key: "{{ .Env.MACOS_NOTARY_KEY }}"
+        wait: true
+        timeout: 20m
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENCE
+      - src: scripts/assume
+        strip_parent: true
+      - src: scripts/assume.fish
+        strip_parent: true
+      - src: scripts/assume.tcsh
+        strip_parent: true
+
+release:
+  github:
+    owner: MDS-BD
+    name: granted
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  use: github
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+homebrew_casks:
+  - name: granted
+    binaries: [granted, assume, assume.fish, assume.tcsh]
+    # assume calls assumego; it is the same binary, switched on argv[0].
+    custom_block: |
+      binary "granted", target: "assumego"
+      conflicts_with formula: "granted"
+    homepage: https://github.com/MDS-BD/granted
+    description: Granted fork with aws login and granted_mfa_command support
+    repository:
+      owner: MDS-BD
+      name: homebrew-tools
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    directory: Casks
+    url:
+      template: "https://github.com/MDS-BD/granted/releases/download/{{ .Tag }}/{{ .ArtifactName }}"
+    commit_author:
+      name: goreleaserbot
+      email: bot@goreleaser.com
+    commit_msg_template: "feat: {{ .ProjectName }} {{ .Tag }}"

@@ -94,7 +94,6 @@ homebrew_casks:
     # assume calls assumego; it is the same binary, switched on argv[0].
     custom_block: |
       binary "granted", target: "assumego"
-      conflicts_with formula: "granted"
     homepage: https://github.com/MDS-BD/granted
     description: Granted fork with aws login and granted_mfa_command support
     repository:

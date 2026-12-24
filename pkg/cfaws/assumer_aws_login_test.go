@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -156,10 +157,13 @@ func stubLogin(t *testing.T, onLogin func(call loginCall) error) *[]loginCall {
 	t.Helper()
 	stubHeadless(t, false)
 	calls := &[]loginCall{}
+	var mu sync.Mutex // for the race detector, see fakeLoginStore
 	orig := loginCommand
 	loginCommand = func(ctx context.Context, profileName string, remote bool, passthrough []string, extraEnv []string) error {
 		call := loginCall{profile: profileName, remote: remote, passthrough: passthrough, env: extraEnv}
+		mu.Lock()
 		*calls = append(*calls, call)
+		mu.Unlock()
 		if onLogin == nil {
 			return nil
 		}

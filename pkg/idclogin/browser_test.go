@@ -1,6 +1,7 @@
 package idclogin
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/fwdcloudsec/granted/pkg/browser"
@@ -12,7 +13,7 @@ func TestLauncherForPath(t *testing.T) {
 	const url = "https://example.awsapps.com/start/#/device?user_code=ABCD-EFGH"
 
 	// 'open' on macOS, 'xdg-open' on Linux.
-	open := browser.OpenCommand()
+	open := browser.OpenCommand(runtime.GOOS)
 
 	tests := []struct {
 		name    string
@@ -50,6 +51,29 @@ func TestLauncherForPath(t *testing.T) {
 			got, err := l.LaunchCommand(url, tt.profile)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestLoginURLForPath(t *testing.T) {
+	const url = "https://example.awsapps.com/start/#/device?user_code=ABCD-EFGH"
+	const inContainer = "ext+granted-containers:name=admin&url=https%3A%2F%2Fexample.awsapps.com%2Fstart%2F%23%2Fdevice%3Fuser_code%3DABCD-EFGH"
+
+	tests := []struct {
+		name    string
+		path    string
+		profile string
+		want    string
+	}{
+		{name: "firefox_with_profile_uses_container", path: "/Applications/Firefox.app/Contents/MacOS/firefox", profile: "admin", want: inContainer},
+		{name: "zen_with_profile_uses_container", path: "/Applications/Zen.app/Contents/MacOS/zen", profile: "admin", want: inContainer},
+		{name: "firefox_without_profile_is_unchanged", path: "/usr/bin/firefox", want: url},
+		{name: "chrome_with_profile_is_unchanged", path: "/usr/bin/google-chrome", profile: "admin", want: url},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, loginURLForPath(tt.path, url, tt.profile))
 		})
 	}
 }

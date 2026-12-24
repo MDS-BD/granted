@@ -1,12 +1,27 @@
 package launcher
 
 import (
-	"runtime"
+	"net/url"
 	"strings"
+
+	"github.com/fwdcloudsec/granted/pkg/browser"
 )
 
-// goos is runtime.GOOS, overridable in tests.
-var goos = runtime.GOOS
+// SupportsContainers reports whether the browser key is a Firefox-based browser
+// that works with the Granted Containers extension.
+func SupportsContainers(key string) bool {
+	switch key {
+	case browser.FirefoxKey, browser.WaterfoxKey, browser.FirefoxDevEditionKey, browser.FirefoxNightlyKey, browser.ZenKey:
+		return true
+	}
+	return false
+}
+
+// ContainerURL wraps target in the ext+granted-containers: format, so that the
+// Granted Containers extension opens it in the container called name.
+func ContainerURL(name, target string) string {
+	return "ext+granted-containers:name=" + url.QueryEscape(name) + "&url=" + url.QueryEscape(target)
+}
 
 type Firefox struct {
 	// ExecutablePath is the path to the Firefox binary on the system.
@@ -33,9 +48,7 @@ func firefoxLaunchCommand(executablePath, url string) []string {
 	if app := macAppBundle(executablePath); app != "" {
 		// -u makes 'open' treat the argument as a URL even though the
 		// ext+granted-containers: scheme is not registered with the system.
-		// This branch is macOS-only, so it is always the macOS 'open', whose
-		// -a and -u flags xdg-open does not have.
-		return []string{"open", "-a", app, "-u", url}
+		return []string{browser.OpenCommand(goos), "-a", app, "-u", url}
 	}
 	return []string{executablePath, "--new-tab", url}
 }

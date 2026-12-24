@@ -156,7 +156,7 @@ func (c *Profile) SSOLogin(ctx context.Context, configOpts ConfigOpts) (aws.Cred
 	if !configOpts.DisableCache {
 		cachedToken = secureSSOTokenStorage.GetValidSSOToken(ctx, ssoTokenKey)
 		// check if profile has a valid plaintext sso access token
-		plainTextToken = GetValidSSOTokenFromPlaintextCache(rootProfile.SSOStartURL())
+		plainTextToken = GetValidSSOTokenFromPlaintextCache(rootProfile.SSOStartURL(), c.AWSConfig.SSOSessionName)
 		// store token to storage to avoid multiple logins
 		if plainTextToken != nil {
 			secureSSOTokenStorage.StoreSSOToken(ssoTokenKey, *plainTextToken)
@@ -201,10 +201,15 @@ func (c *Profile) SSOLogin(ctx context.Context, configOpts ConfigOpts) (aws.Cred
 		if configOpts.UseAuthorizationCode && useDeviceCode && idclogin.IsHeadlessEnvironment() {
 			clio.Warn("Headless environment detected, falling back to device code flow instead of authorization code")
 		}
+		// --sso-browser-profile wins over the config file.
+		browserProfile := configOpts.SSOBrowserProfile
+		if browserProfile == "" {
+			browserProfile = rootProfile.SSOBrowserProfile()
+		}
 		if configOpts.UseAuthorizationCode && !useDeviceCode {
-			newSSOToken, err = idclogin.LoginWithAuthorizationCode(ctx, newCfg, rootProfile.SSOStartURL(), rootProfile.SSOScopes(), configOpts.SSOBrowserProfile)
+			newSSOToken, err = idclogin.LoginWithAuthorizationCode(ctx, newCfg, rootProfile.SSOStartURL(), rootProfile.SSOScopes(), browserProfile)
 		} else {
-			newSSOToken, err = idclogin.Login(ctx, newCfg, rootProfile.SSOStartURL(), rootProfile.SSOScopes(), configOpts.SSOBrowserProfile)
+			newSSOToken, err = idclogin.Login(ctx, newCfg, rootProfile.SSOStartURL(), rootProfile.SSOScopes(), browserProfile)
 		}
 		if err != nil {
 			return aws.Credentials{}, err

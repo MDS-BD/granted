@@ -97,6 +97,14 @@ func loadManagedLoginCreds(ctx context.Context, root *Profile, configOpts Config
 	}
 	store := newLoginSessionStore()
 
+	// Held across read, refresh and login: a process that waited for the lock then
+	// finds the session the first one stored instead of starting a second login.
+	unlock, err := lockLoginSession(ctx, session)
+	if err != nil {
+		return aws.Credentials{}, fmt.Errorf("waiting for the login session lock of profile %s: %w", root.Name, err)
+	}
+	defer unlock()
+
 	tok, err := store.GetSession(session)
 	if err != nil {
 		return aws.Credentials{}, fmt.Errorf("loading login session for profile %s from secure storage: %w", root.Name, err)

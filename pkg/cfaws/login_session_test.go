@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,7 +23,10 @@ import (
 )
 
 // fakeLoginStore is an in-memory stand-in for the secure storage of login sessions.
+// The mutex is for the race detector: parallel callers are serialised by a file lock,
+// which it cannot see.
 type fakeLoginStore struct {
+	mu       sync.Mutex
 	sessions map[string]securestorage.LoginSession
 	getErr   error
 	stores   int
@@ -31,6 +35,8 @@ type fakeLoginStore struct {
 }
 
 func (f *fakeLoginStore) GetSession(session string) (*securestorage.LoginSession, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.getErr != nil {
 		return nil, f.getErr
 	}
@@ -42,6 +48,12 @@ func (f *fakeLoginStore) GetSession(session string) (*securestorage.LoginSession
 }
 
 func (f *fakeLoginStore) StoreSession(session string, t securestorage.LoginSession) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.storeLocked(session, t)
+}
+
+func (f *fakeLoginStore) storeLocked(session string, t securestorage.LoginSession) error {
 	if err := t.Validate(); err != nil {
 		return err
 	}
@@ -51,7 +63,9 @@ func (f *fakeLoginStore) StoreSession(session string, t securestorage.LoginSessi
 }
 
 func (f *fakeLoginStore) StoreNewSession(session string, t securestorage.LoginSession) error {
-	if err := f.StoreSession(session, t); err != nil {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.storeLocked(session, t); err != nil {
 		return err
 	}
 	f.newStores++
@@ -59,6 +73,8 @@ func (f *fakeLoginStore) StoreNewSession(session string, t securestorage.LoginSe
 }
 
 func (f *fakeLoginStore) ClearSession(session string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	delete(f.sessions, session)
 	return nil
 }
@@ -69,7 +85,68 @@ func stubLoginStore(t *testing.T) *fakeLoginStore {
 	orig := newLoginSessionStore
 	newLoginSessionStore = func() loginSessionStore { return f }
 	t.Cleanup(func() { newLoginSessionStore = orig })
+	stubLoginLockDir(t)
 	return f
+}
+
+// stubLoginLockDir keeps lock files out of the real Granted state folder.
+func stubLoginLockDir(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	orig := loginLockDir
+	loginLockDir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { loginLockDir = orig })
+}
+
+// Parallel credential_process calls (Terragrunt, Terraform providers) must run one
+// `aws login` between them; the others wait and reuse the session it stored.
+func TestManagedLogin_ParallelCallersShareOneLogin(t *testing.T) {
+	p := loadTestProfile(t, "managed-login")
+	store := stubLoginStore(t)
+	stubLoginTempRoot(t)
+	stubSigninClient(t, &fakeTokenClient{t: t})
+
+	release := make(chan struct{})
+	calls := stubLogin(t, func(call loginCall) error {
+		<-release // keep the first login open until every caller is waiting
+		writeLoginTokenAt(t, envValue(call.env, "AWS_LOGIN_CACHE_DIRECTORY"), testLoginSession, time.Now().Add(15*time.Minute), "CAPTURED")
+		return nil
+	})
+
+	const callers = 4
+	type result struct {
+		key string
+		err error
+	}
+	results := make(chan result, callers)
+	for range callers {
+		go func() {
+			creds, err := (&AwsLoginAssumer{}).AssumeTerminal(context.Background(), p, ConfigOpts{})
+			results <- result{creds.AccessKeyID, err}
+		}()
+	}
+	time.Sleep(3 * loginLockPollInterval) // all callers reach the lock
+	close(release)
+
+	for range callers {
+		r := <-results
+		require.NoError(t, r.err)
+		assert.Equal(t, "CAPTURED", r.key)
+	}
+	assert.Len(t, *calls, 1, "only one aws login for parallel callers")
+	assert.Equal(t, 1, store.newStores)
+}
+
+func TestManagedLogin_LockWaitHonoursContext(t *testing.T) {
+	stubLoginLockDir(t)
+	unlock, err := lockLoginSession(context.Background(), testLoginSession)
+	require.NoError(t, err)
+	defer unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*loginLockPollInterval)
+	defer cancel()
+	_, err = lockLoginSession(ctx, testLoginSession)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 // stubLoginTempRoot points capture directories at a temporary folder and returns it.
